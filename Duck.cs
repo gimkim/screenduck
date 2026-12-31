@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.1.0")]
 [assembly: System.Reflection.AssemblyProduct("ScreenDuck")]
 partial class Duck : Form {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -191,10 +191,3 @@ partial class Duck : Form {
         }
     }
 }
-
-
-
-
-
-
-

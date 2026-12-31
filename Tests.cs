@@ -35,6 +35,16 @@ partial class Duck {
           }
           sheet.Save("Jardin-poses.png",System.Drawing.Imaging.ImageFormat.Png);
         }
+        // In the neutral pose every pixel of the face must match the source photograph.
+        using(var reference=new Bitmap(166,166,System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+        using(var g=Graphics.FromImage(reference))
+        using(var idle=Frame(166,1,0,false,true,false,0,false,6)){
+            g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(jardin.Value,new Rectangle(2,6,162,117),0,0,512,370,GraphicsUnit.Pixel);
+            for(int y=40;y<67;y++)for(int x=104;x<155;x++)
+                Assert(idle.GetPixel(x,y)==reference.GetPixel(x,y));
+        }
+        Console.WriteLine("Jardin profile matches the source");
         for(int i=0;i<96;i++){
           using(var b=Frame(166,1,0,i>=48,false,false,0,false,6,-1,0,i%48/48.0,i<48?31:55)){
             Assert(b.GetPixel(83,83).A>200);
@@ -51,7 +61,8 @@ partial class Duck {
             }
           }
         }
-        Console.WriteLine("All gesture boundaries match");        d.style=6;d.follow=0;d.range=0;d.EndAction();
+        Console.WriteLine("All gesture boundaries match");
+        d.style=6;d.follow=0;d.range=0;d.ResetChase();d.EndAction();
         int seen=0,count=0,lastSeen=-1;
         for(int tick=0;tick<30000;tick++){
           d.UpdateBird(.016,Point.Empty);
@@ -73,9 +84,3 @@ partial class Duck {
   }
 }
 class Tests { [STAThread] static void Main(){typeof(Duck).GetMethod("Test",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static).Invoke(null,null);} }
-
-
-
-
-
-

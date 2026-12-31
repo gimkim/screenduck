@@ -79,7 +79,7 @@ partial class Duck {
             cycle=(cycle+distance/(2*strideLength))%1;
         }
         nextAction-=dt;
-        if(nextAction<=0&&chase<=0&&loveTime<=0){
+        if(nextAction<=0&&(follow!=2||chase<=0)&&loveTime<=0){
             if(mode==0&&walking<.01)BeginAction(NextGesture(),false);
             else if(nextAction< -1.5&&follow!=1&&mode!=0){mode=0;remaining=.65;}
         }
@@ -120,70 +120,102 @@ partial class Duck {
         x=Math.Max(0,Math.Min(1,x));return (float)(x*x*(3-2*x));
     }
     static float Pulse(double t){return (float)(.5-.5*Math.Cos(t));}
-    static void Plume(Graphics g,float x,float y,float w,float h,int light,int dark){
-        using(var path=new GraphicsPath()){
-            path.AddEllipse(x,y,w,h);
-            using(var brush=new PathGradientBrush(path)){
-                brush.CenterPoint=new PointF(x+w*.42f,y+h*.38f);
-                brush.CenterColor=C(light);brush.SurroundColors=new[]{C(dark)};
-                g.FillPath(brush,path);
+    // The profile, including the eye and bill, comes from the same exposure as the body.
+    // Feather only the lower neck where it overlaps the breast.
+    static readonly Lazy<Bitmap> profile=new Lazy<Bitmap>(delegate{
+        var head=jardin.Value.Clone(new Rectangle(321,101,164,122),PixelFormat.Format32bppArgb);
+        for(int y=0;y<head.Height;y++)for(int x=0;x<head.Width;x++){
+            int edge=x<87?112:84;
+            if(x>=87&&y<104)continue;
+            Color c=head.GetPixel(x,y);
+            float opacity=Ease((edge-y)/20.0)*Ease(x/9.0);
+            head.SetPixel(x,y,Color.FromArgb((int)(opacity*c.A),c));
+        }
+        return head;
+    });
+    static readonly Lazy<Bitmap> eyelid=new Lazy<Bitmap>(delegate{
+        var lid=poses.Value.Clone(new Rectangle(1188,697,22,16),PixelFormat.Format32bppArgb);
+        for(int y=0;y<16;y++)for(int x=0;x<22;x++){
+            var c=lid.GetPixel(x,y);
+            double d=Math.Sqrt(Math.Pow((x-10.5)/11,2)+Math.Pow((y-7.5)/8,2));
+            lid.SetPixel(x,y,Color.FromArgb((int)(c.A*Ease((1-d)*3.5)),c));
+        }
+        return lid;
+    });
+    static readonly Lazy<Bitmap> forward=new Lazy<Bitmap>(delegate{
+        var front=poses.Value.Clone(new Rectangle(124,369,65,76),PixelFormat.Format32bppArgb);
+        for(int y=0;y<front.Height;y++)for(int x=0;x<front.Width;x++){
+            Color c=front.GetPixel(x,y);
+            float mask=Ease((72-y)/18.0);
+            front.SetPixel(x,y,Color.FromArgb((int)(c.A*mask),c));
+        }
+        return front;
+    });
+    static readonly Lazy<Bitmap> feathers=new Lazy<Bitmap>(delegate{
+        var neck=jardin.Value.Clone(new Rectangle(147,227,222,89),PixelFormat.Format32bppArgb);
+        for(int y=0;y<neck.Height;y++)for(int x=0;x<neck.Width;x++){
+            var c=neck.GetPixel(x,y);
+            neck.SetPixel(x,y,Color.FromArgb((int)(c.A*Ease((60-y)/23.0)),c));
+        }
+        return neck;
+    });
+    // Register the two views by the positions of the eye and bill during the turn.
+    // Cache each angle so repeated preening strokes need only a sprite lookup.
+    static readonly Bitmap[] angles=new Bitmap[33];
+    static Bitmap View(int index){
+        if(angles[index]!=null)return angles[index];
+
+
+        var photo=new Bitmap(164,122,PixelFormat.Format32bppArgb);
+        double mix=Ease(index/32.0);
+        double colorMix=Ease((mix-.36)/.27);
+        for(int y=0;y<122;y++){
+            double v=y/3.16-19.1;
+            double eyeY=-6*mix+.3*(1-mix);
+            double py0=v<eyeY?-6+(v-eyeY)*10/(16+eyeY):-6+(v-eyeY)*21/(15-eyeY);
+            double fy0=v<eyeY?.3+(v-eyeY)*16.3/(16+eyeY):.3+(v-eyeY)*14.7/(15-eyeY);
+            double bill=Ease((py0+6)/8);
+            double pX=5+13*bill,fX=-6+6*bill;
+            double baseX=pX*mix+fX*(1-mix);
+            double outer=18+13*bill*mix;
+            double crown=Ease((py0+16)/8);
+            for(int x=0;x<164;x++){
+                double u=x/3.16-19.4;
+                if(u>outer+1||u< -18.5)continue;
+                double f=(u-baseX)/((u<baseX?-18:outer)-baseX);
+                double pu=pX+f*((u<baseX?-18:18+13*bill)-pX);
+                double fu=fX+f*((u<baseX?-18:18)-fX);
+                int px=(int)Math.Round((u+(pu-u)*crown+19.4)*3.16);
+                int fx=(int)Math.Round((u+(fu-u)*crown+18)*65/36);
+                int py=(int)Math.Round((py0+19.1)*3.16);
+                int fy=(int)Math.Round((fy0+18)*76/37);
+                Color p=px>=0&&px<164&&py>=0&&py<122?profile.Value.GetPixel(px,py):Color.Transparent;
+                Color q=fx>=0&&fx<65&&fy>=0&&fy<76?forward.Value.GetPixel(fx,fy):Color.Transparent;
+                double ap=colorMix*p.A,aq=(1-colorMix)*q.A,alpha=ap+aq;
+                if(alpha<1)continue;
+                photo.SetPixel(x,y,Color.FromArgb((int)(255*Ease((alpha-52)/138)),(int)((ap*p.R+aq*q.R)/alpha),
+                    (int)((ap*p.G+aq*q.G)/alpha),(int)((ap*p.B+aq*q.B)/alpha)));
             }
         }
+        angles[index]=photo;return photo;
     }
     static void Head(Graphics g,float x,float y,float turn,float pitch,float shut){
         var save=g.Save();
         g.TranslateTransform(x,y);
-        float yaw=(float)Math.Cos(turn*Math.PI),front=(float)Math.Sin(turn*Math.PI);
-        g.RotateTransform(pitch*yaw);
-        // The bill and eyes trace separate arcs around the head as the duck turns.
-        Plume(g,-18,-16,36,32,0xfffcf6,0xd7d1ce);
-        using(var cap=new GraphicsPath()){
-            cap.AddEllipse(-18,-16,36,32);
-            var clip=g.Save();
-            g.SetClip(cap,CombineMode.Intersect);
-            g.SetClip(new Rectangle(-20,-18,29,38),CombineMode.Intersect);
-            g.DrawImage(jardin.Value,new Rectangle(-19,-17,37,36),323,104,112,114,GraphicsUnit.Pixel);
-            g.Restore(clip);
-        }
-        // Cover the original profile features with the lighter cheek plumage.
-        using(var cheek=new GraphicsPath()){
-            cheek.AddEllipse(-8,-14,25,29);
-            using(var b=new PathGradientBrush(cheek)){
-                b.CenterColor=C(0xf6f1eb);b.SurroundColors=new[]{Color.Transparent};
-                b.FocusScales=new PointF(.71f,.62f);
-                g.FillPath(b,cheek);
-            }
-        }
-        var bill=g.Save();
-        g.TranslateTransform(12*yaw,4+front*5);
-        if(yaw<0)g.ScaleTransform(-1,1);
-        float profile=Math.Abs(yaw);
-        if(profile>.04f){
-            using(var p=new GraphicsPath()){
-                p.AddPolygon(new[]{new PointF(-2,-2),new PointF(2,-7),new PointF(11,-1),new PointF(20,4),new PointF(20,10),new PointF(6,9),new PointF(-3,3)});
-                g.ScaleTransform(profile,1);
-                g.SetClip(p,CombineMode.Intersect);
-                g.DrawImage(jardin.Value,new Rectangle(-4,-9,26,20),409,144,82,63,GraphicsUnit.Pixel);
-            }
-        }
-        g.Restore(bill);
-        if(front>.01f){
-            var f=g.Save();g.TranslateTransform(13*yaw,7+front*4);
-            g.ScaleTransform(front,front);
-            Plume(g,-6,-5,12,10,0xffb052,0xc66725);
-            Oval(g,0x903910,-3,-2,1,1);Oval(g,0x903910,2,-2,1,1);
-            g.Restore(f);
-        }
-        for(int i=-1;i<=1;i+=2){
-            float visible=Ease((front-i*yaw)*2.5);
-            if(visible<=0)continue;
-            float ex=5*yaw+i*front*10,ey=-5+front*2;
-            float h=3.6f*(1-shut)+.5f;
-            Oval(g,0x3e241c,ex-2.4f*visible,ey-h/2,4.8f*visible,h);
-            if(shut<.8f)Oval(g,0xffffff,ex-.9f,ey-h*.3f,visible,1-shut);
-        }
+        if(turn>.5f)g.ScaleTransform(-1,1);
+        float side=(float)Math.Abs(Math.Cos(turn*Math.PI));
+        g.RotateTransform(pitch*side);
+        int index=(int)Math.Round(64*Math.Abs(turn-.5f));
+        g.DrawImage(index==32?profile.Value:View(index),new RectangleF(-19.4f,-19.1f,51.89f,38.6f));
+        if(shut>0&&index>28)DrawLid(g,-1,-10,shut);
         g.Restore(save);
     }
+    static void DrawLid(Graphics g,int x,int y,float shut){
+        using(var attr=new ImageAttributes()){
+            var m=new ColorMatrix();m.Matrix33=shut;attr.SetColorMatrix(m);
+            g.DrawImage(eyelid.Value,new Rectangle(x,y,12,8),0,0,22,16,GraphicsUnit.Pixel,attr);
+        }
+}
     static void Wing(Graphics g,float spread,float beat,bool far){
         if(spread<=.001f)return;
         var save=g.Save();
@@ -225,6 +257,12 @@ partial class Duck {
         g.TranslateTransform(82,119+sink);g.RotateTransform(tilt-4*flap+tuck*breath*.9f);
         g.TranslateTransform(-82,-119);
         Wing(g,flap,beat,true);
+        if(action<0||action==1||action==2||edge<=0){
+            g.DrawImage(jardin.Value,new Rectangle(2,6,162,117),0,0,512,370,GraphicsUnit.Pixel);
+            if(shut>0)DrawLid(g,122,47,shut);
+            Wing(g,flap,beat,false);
+            return;
+        }
         // Keep a single body and a fixed ground plane through every pose.
         var torso=g.Save();
         using(var contour=new GraphicsPath()){
@@ -239,18 +277,16 @@ partial class Duck {
         g.Restore(torso);
         float hx=123-31*turn-8*dip-3*sleep+flap*2,hy=57+10*turn+9*dip+sleep*3+3*tuck-4*flap+breath*.8f;
         using(var neck=new GraphicsPath()){
-            neck.AddBezier(hx-14,hy-1,hx-15,hy+8,hx-12,74,hx-20,80);
+            neck.AddBezier(hx-8,hy+4,hx-11,hy+11,hx-12,74,hx-20,80);
             neck.AddBezier(hx-20,80,hx-7,83,125,83,136,77);
             neck.AddBezier(136,77,129,67,121,hy+1,hx+8,hy-2);
             neck.CloseFigure();
             var ns=g.Save();
             g.SetClip(neck,CombineMode.Intersect);
-            g.DrawImage(jardin.Value,new Rectangle(48,45,92,49),147,227,222,89,GraphicsUnit.Pixel);
+            g.DrawImage(feathers.Value,new Rectangle(48,46,92,50));
             g.Restore(ns);
         }
         Head(g,hx,hy,turn,4*tuck+26*dip-8*flap,shut);
         Wing(g,flap,beat,false);
     }
 }
-
-
